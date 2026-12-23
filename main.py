@@ -522,6 +522,33 @@ def send_email(subject, changes, shows, movie_info):
 
 
 # ──────────────────────────────────────────────────────────────────────
+# TELEGRAM NOTIFICATION (Bot API)
+# ──────────────────────────────────────────────────────────────────────
+def send_telegram(subject, changes):
+    chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    if not chat_id or not token:
+        print("  Skipping Telegram: TELEGRAM_CHAT_ID or TELEGRAM_BOT_TOKEN not set.")
+        return
+
+    lines = [subject, *changes[:10]]
+    if len(changes) > 10:
+        lines.append(f"...and {len(changes) - 10} more")
+    lines.append(CONFIG["url"])
+
+    try:
+        resp = requests.post(
+            f"https://api.telegram.org/bot{token}/sendMessage",
+            json={"chat_id": chat_id, "text": "\n".join(lines)[:4096]},
+            timeout=30,
+        )
+        print(f"  Telegram request returned HTTP {resp.status_code}")
+    except requests.RequestException as e:
+        # The error text can contain the bot token, so print only its type.
+        print(f"  Telegram failed: {type(e).__name__}")
+
+
+# ──────────────────────────────────────────────────────────────────────
 # MAIN
 # ──────────────────────────────────────────────────────────────────────
 def main():
@@ -601,10 +628,9 @@ def main():
         print(f"\n  ⚡ {len(changes)} change(s) detected:")
         for c in changes:
             print(f"     {c}")
-        send_email(
-            f"BMS Alert: {movie_info['name']} - {len(changes)} change(s)",
-            changes, filtered, movie_info,
-        )
+        subject = f"BMS Alert: {movie_info['name']} - {len(changes)} change(s)"
+        send_telegram(subject, changes)
+        send_email(subject, changes, filtered, movie_info)
     else:
         print("  ✅ No changes since last check.")
 
