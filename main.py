@@ -59,6 +59,7 @@ TIME_PERIODS = {
 }
 
 REGION_MAP = {
+    "shoranur":   ("SHNR",   "shoranur",   "10.759", "76.271", ""),
     "chennai":    ("CHEN",   "chennai",    "13.056", "80.206", "tf3"),
     "mumbai":     ("MUMBAI", "mumbai",     "19.076", "72.878", "te7"),
     "delhi-ncr":  ("NCR",    "delhi-ncr",  "28.613", "77.209", "ttn"),
@@ -69,7 +70,6 @@ REGION_MAP = {
     "kolkata":    ("KOLK",   "kolkata",    "22.573", "88.364", "tun"),
     "pune":       ("PUNE",   "pune",       "18.520", "73.856", "te2"),
     "kochi":      ("KOCH",   "kochi",      "9.932",  "76.267", "t9z"),
-    "shoranur":   ("SHNR", "shoranur", "10.759", "76.271", ""),
 }
 
 
@@ -525,28 +525,98 @@ def send_email(subject, changes, shows, movie_info):
 # ──────────────────────────────────────────────────────────────────────
 # TELEGRAM NOTIFICATION (Bot API)
 # ──────────────────────────────────────────────────────────────────────
-def send_telegram(subject, changes):
+def movie_title(movie_info):
+    """Use the API's movie name, or fall back to the name in the URL."""
+    name = movie_info.get("name", "")
+    if name and name != "Unknown Movie":
+        return name
+    parts = urlparse(CONFIG["url"]).path.strip("/").split("/")
+    if "movies" in parts and len(parts) > parts.index("movies") + 2:
+        return parts[parts.index("movies") + 2].replace("-", " ").title()
+    return "Your movie"
+
+
+def pretty_date(date_code):
+    try:
+        d = datetime.strptime(date_code, "%Y%m%d")
+    except ValueError:
+        return date_code
+    return f"{d:%A}, {d.day} {d:%B %Y}"
+
+
+def time_order(text):
+    try:
+        return datetime.strptime(text, "%I:%M %p").time()
+    except ValueError:
+        return datetime.max.time()
+
+
+def booking_link(date_code):
+    """Showtimes page for this date."""
+    u = urlparse(CONFIG["url"])
+    path = re.sub(r"/\d{8}$", "", u.path.rstrip("/"))
+    return f"{u.scheme}://{u.netloc}{path}/{date_code}"
+
+
+def build_messages(title, old_state, new_state):
+    old = old_state.get("shows", {})
+    tree = {}  # date -> venue -> time -> ticket lines
+    for key, v in new_state.get("shows", {}).items():
+        before = old.get(key)
+        if before is None:
+            tag = "🆕 "
+        elif before["status"] == "0" and v["status"] != "0":
+            tag = "🔁 "
+        else:
+            continue
+        label, icon = AVAIL_STATUS_MAP.get(v["status"], ("UNKNOWN", "⚪"))
+        price = v["price"].removesuffix(".00")
+        line = f"{icon} {escape(v['cat'].title())} ₹{price} · {label.title()}"
+        times = tree.setdefault(v["date"], {}).setdefault(v["venue"], {})
+        times.setdefault((v["time"], tag), []).append(line)
+
+    blocks = []
+    for date_code in sorted(tree):
+        blocks.append(f"📅 <b>{pretty_date(date_code)}</b>")
+        for venue, times in sorted(tree[date_code].items()):
+            blocks.append(f"📍 <b>{escape(venue)}</b>")
+            for (time, tag), lines in sorted(
+                    times.items(), key=lambda kv: time_order(kv[0][0])):
+                blocks.append("\n".join([f"{tag}<b>{escape(time)}</b>"] + lines))
+        blocks.append(f'🎟 <a href="{escape(booking_link(date_code))}">Book tickets</a>')
+
+    # Telegram allows 4096 characters per message, so split between blocks.
+    messages = []
+    current = f"🎬 <b>{escape(title)}</b>\nTicket update"
+    for block in blocks:
+        if len(current) + len(block) + 2 > 4000:
+            messages.append(current)
+            current = f"🎬 <b>{escape(title)}</b> (continued)"
+        current += "\n\n" + block
+    if blocks:
+        messages.append(current)
+    return messages
+
+
+def send_telegram(title, old_state, new_state):
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     if not chat_id or not token:
         print("  Skipping Telegram: TELEGRAM_CHAT_ID or TELEGRAM_BOT_TOKEN not set.")
         return
 
-    lines = [subject, *changes[:10]]
-    if len(changes) > 10:
-        lines.append(f"...and {len(changes) - 10} more")
-    lines.append(CONFIG["url"])
-
-    try:
-        resp = requests.post(
-            f"https://api.telegram.org/bot{token}/sendMessage",
-            json={"chat_id": chat_id, "text": "\n".join(lines)[:4096]},
-            timeout=30,
-        )
-        print(f"  Telegram request returned HTTP {resp.status_code}")
-    except requests.RequestException as e:
-        # The error text can contain the bot token, so print only its type.
-        print(f"  Telegram failed: {type(e).__name__}")
+    for text in build_messages(title, old_state, new_state):
+        try:
+            resp = requests.post(
+                f"https://api.telegram.org/bot{token}/sendMessage",
+                json={"chat_id": chat_id, "text": text, "parse_mode": "HTML",
+                      "disable_web_page_preview": True},
+                timeout=30,
+            )
+            print(f"  Telegram request returned HTTP {resp.status_code}")
+        except requests.RequestException as e:
+            # The error text can contain the bot token, so print only its type.
+            print(f"  Telegram failed: {type(e).__name__}")
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -629,8 +699,9 @@ def main():
         print(f"\n  ⚡ {len(changes)} change(s) detected:")
         for c in changes:
             print(f"     {c}")
+        movie_info["name"] = movie_title(movie_info)
         subject = f"BMS Alert: {movie_info['name']} - {len(changes)} change(s)"
-        send_telegram(subject, changes)
+        send_telegram(movie_info["name"], old_state, new_state)
         send_email(subject, changes, filtered, movie_info)
     else:
         print("  ✅ No changes since last check.")
