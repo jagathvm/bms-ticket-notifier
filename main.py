@@ -60,6 +60,7 @@ TIME_PERIODS = {
 
 REGION_MAP = {
     "shoranur":   ("SHNR",   "shoranur",   "10.759", "76.271", ""),
+    "ottapalam":  ("OTTP",   "ottapalam",  "10.773", "76.377", ""),
     "chennai":    ("CHEN",   "chennai",    "13.056", "80.206", "tf3"),
     "mumbai":     ("MUMBAI", "mumbai",     "19.076", "72.878", "te7"),
     "delhi-ncr":  ("NCR",    "delhi-ncr",  "28.613", "77.209", "ttn"),
