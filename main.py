@@ -15,6 +15,7 @@ from datetime import datetime
 from dataclasses import dataclass, field
 from urllib.parse import urlparse
 import requests
+from curl_cffi import requests as cffi
 
 # ──────────────────────────────────────────────────────────────────────
 # CONFIGURATION — edit these or set via env vars
@@ -59,8 +60,8 @@ TIME_PERIODS = {
 }
 
 REGION_MAP = {
+    "ottapalam": ("OTTP",   "ottapalam",  "10.773", "76.377", ""),
     "shoranur":   ("SHNR",   "shoranur",   "10.759", "76.271", ""),
-    "ottapalam":  ("OTTP",   "ottapalam",  "10.773", "76.377", ""),
     "chennai":    ("CHEN",   "chennai",    "13.056", "80.206", "tf3"),
     "mumbai":     ("MUMBAI", "mumbai",     "19.076", "72.878", "te7"),
     "delhi-ncr":  ("NCR",    "delhi-ncr",  "28.613", "77.209", "ttn"),
@@ -135,23 +136,22 @@ API_URL = (
 )
 
 
+IMPERSONATE_TARGETS = ("chrome", "safari")
+LAST_ERROR = ""
+
+
 def fetch_bms(event_code, date_code, region_code, region_slug,
               lat, lon, geohash):
+    global LAST_ERROR
+    # No User-Agent or sec-ch-ua headers here: curl_cffi sends a matching
+    # set for the browser it imitates, and a mismatch would look fake.
     headers = {
-        "User-Agent": (
-            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) "
-            "Chrome/145.0.0.0 Safari/537.36"
-        ),
         "Accept": "application/json, text/plain, */*",
         "Accept-Language": "en-US,en;q=0.9",
         "Referer": (
             f"https://in.bookmyshow.com/movies/"
             f"{region_slug}/buytickets/{event_code}/"
         ),
-        "sec-ch-ua": '"Chromium";v="145", "Not:A-Brand";v="99"',
-        "sec-ch-ua-mobile": "?0",
-        "sec-ch-ua-platform": '"macOS"',
         "x-app-code": "WEB",
         "x-region-code": region_code,
         "x-region-slug": region_slug,
@@ -170,14 +170,23 @@ def fetch_bms(event_code, date_code, region_code, region_slug,
         "memberId": "", "lsId": "", "subCode": "",
         "lat": lat, "lon": lon,
     }
-    try:
-        resp = requests.get(API_URL, headers=headers,
-                            params=params, timeout=15)
+    for target in IMPERSONATE_TARGETS:
+        try:
+            resp = cffi.get(API_URL, headers=headers, params=params,
+                            timeout=15, impersonate=target)
+        except Exception as e:
+            LAST_ERROR = f"network error: {type(e).__name__}"
+            print(f"  Request failed as {target}: {type(e).__name__}")
+            continue
         if resp.status_code == 200:
-            return resp.json()
-        print(f"  HTTP {resp.status_code}")
-    except requests.RequestException as e:
-        print(f"  Request failed: {e}")
+            try:
+                return resp.json()
+            except ValueError:
+                LAST_ERROR = "unreadable response"
+                print(f"  Unreadable response as {target}")
+                continue
+        LAST_ERROR = f"HTTP {resp.status_code}"
+        print(f"  HTTP {resp.status_code} as {target}")
     return None
 
 
@@ -570,155 +579,4 @@ def build_messages(title, old_state, new_state):
             tag = "🔁 "
         else:
             continue
-        label, icon = AVAIL_STATUS_MAP.get(v["status"], ("UNKNOWN", "⚪"))
-        price = v["price"].removesuffix(".00")
-        line = f"{icon} {escape(v['cat'].title())} ₹{price} · {label.title()}"
-        times = tree.setdefault(v["date"], {}).setdefault(v["venue"], {})
-        times.setdefault((v["time"], tag), []).append(line)
-
-    blocks = []
-    for date_code in sorted(tree):
-        blocks.append(f"📅 <b>{pretty_date(date_code)}</b>")
-        for venue, times in sorted(tree[date_code].items()):
-            blocks.append(f"📍 <b>{escape(venue)}</b>")
-            for (time, tag), lines in sorted(
-                    times.items(), key=lambda kv: time_order(kv[0][0])):
-                blocks.append("\n".join([f"{tag}<b>{escape(time)}</b>"] + lines))
-        blocks.append(f'🎟 <a href="{escape(booking_link(date_code))}">Book tickets</a>')
-
-    # Telegram allows 4096 characters per message, so split between blocks.
-    messages = []
-    current = f"🎬 <b>{escape(title)}</b>\nTicket update"
-    for block in blocks:
-        if len(current) + len(block) + 2 > 4000:
-            messages.append(current)
-            current = f"🎬 <b>{escape(title)}</b> (continued)"
-        current += "\n\n" + block
-    if blocks:
-        messages.append(current)
-    return messages
-
-
-def send_telegram(title, old_state, new_state):
-    chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
-    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
-    if not chat_id or not token:
-        print("  Skipping Telegram: TELEGRAM_CHAT_ID or TELEGRAM_BOT_TOKEN not set.")
-        return
-
-    for text in build_messages(title, old_state, new_state):
-        try:
-            resp = requests.post(
-                f"https://api.telegram.org/bot{token}/sendMessage",
-                json={"chat_id": chat_id, "text": text, "parse_mode": "HTML",
-                      "disable_web_page_preview": True},
-                timeout=30,
-            )
-            print(f"  Telegram request returned HTTP {resp.status_code}")
-        except requests.RequestException as e:
-            # The error text can contain the bot token, so print only its type.
-            print(f"  Telegram failed: {type(e).__name__}")
-
-
-# ──────────────────────────────────────────────────────────────────────
-# MAIN
-# ──────────────────────────────────────────────────────────────────────
-def main():
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    print(f"[{now_str}] BMS Ticket Checker — CI mode")
-
-    # Parse config
-    parsed = parse_bms_url(CONFIG["url"])
-    event_code = parsed["event_code"]
-    region_slug = parsed["region_slug"]
-    url_date = parsed.get("date_code", "")
-
-    if not event_code or not region_slug:
-        print("  ❌ Invalid BMS_URL. Could not extract event/region.")
-        sys.exit(1)
-
-    region_code, region_slug_r, lat, lon, geohash = resolve_region(
-        region_slug
-    )
-
-    # Determine dates to check
-    raw_dates = CONFIG["dates"].strip()
-    if raw_dates:
-        date_list = [d.strip() for d in raw_dates.split(",") if d.strip()]
-    elif url_date:
-        date_list = [url_date]
-    else:
-        date_list = [""]
-
-    print(f"  Event: {event_code}  Region: {region_code}  "
-          f"Dates: {date_list}")
-
-    # Fetch data for each date
-    all_shows = []
-    all_dates = []
-    movie_info = {"name": "Unknown", "language": ""}
-
-    for dc in date_list:
-        data = fetch_bms(event_code, dc, region_code,
-                         region_slug_r, lat, lon, geohash)
-        if not data:
-            print(f"  ⚠️  No data for date {dc or '(default)'}")
-            continue
-
-        if movie_info["name"] == "Unknown":
-            movie_info = parse_movie_info(data)
-
-        all_dates.extend(parse_dates(data))
-        all_shows.extend(parse_shows(data))
-
-    if not all_shows:
-        print("  ❌ No showtimes found.")
-        sys.exit(0)
-
-    print(f"  🎬 {movie_info['name']}  {movie_info['language']}")
-
-    # Apply filters
-    filtered = filter_shows(
-        all_shows,
-        CONFIG["theatre"],
-        CONFIG["time_period"],
-        CONFIG["dates"],
-    )
-    print(f"  📊 {len(filtered)} showtime(s) after filters")
-
-    # Build state & detect changes
-    new_state = build_state(filtered, all_dates)
-    old_state = load_state()
-
-    changes = []
-    if old_state:
-        changes = detect_changes(old_state, new_state)
-
-    save_state(new_state)
-
-    if changes:
-        print(f"\n  ⚡ {len(changes)} change(s) detected:")
-        for c in changes:
-            print(f"     {c}")
-        movie_info["name"] = movie_title(movie_info)
-        subject = f"BMS Alert: {movie_info['name']} - {len(changes)} change(s)"
-        send_telegram(movie_info["name"], old_state, new_state)
-        send_email(subject, changes, filtered, movie_info)
-    else:
-        print("  ✅ No changes since last check.")
-
-    # Print current status
-    print(f"\n  Current status ({len(filtered)} shows):")
-    for s in filtered:
-        cats = ", ".join(
-            f"{c.name}=₹{c.price}({AVAIL_STATUS_MAP.get(c.status, ('?',''))[0]})"
-            for c in s.categories
-        )
-        fmt = f"|{s.screen_attr}" if s.screen_attr else ""
-        print(f"    {s.venue_name} — {s.time}{fmt} [{s.date_code}] — {cats}")
-
-    print("\n  Done.")
-
-
-if __name__ == "__main__":
-    main()
+   
