@@ -1,36 +1,12 @@
 {
   "shows": {
-    "LCSO|6372|20261226|RECLINER": {
-      "venue": "Ladder Cinemas: Ottapalam - 4k Dolby Atmos/2k 7.1",
-      "time": "11:00 AM",
-      "date": "20261226",
-      "cat": "RECLINER",
-      "price": "450.00",
-      "status": "2"
-    },
-    "LCSO|6372|20261226|EXECUTIVE": {
-      "venue": "Ladder Cinemas: Ottapalam - 4k Dolby Atmos/2k 7.1",
-      "time": "11:00 AM",
-      "date": "20261226",
-      "cat": "EXECUTIVE",
-      "price": "150.00",
-      "status": "1"
-    },
-    "LCSO|6380|20261226|EXECUTIVE": {
-      "venue": "Ladder Cinemas: Ottapalam - 4k Dolby Atmos/2k 7.1",
-      "time": "01:30 PM",
-      "date": "20261226",
-      "cat": "EXECUTIVE",
-      "price": "150.00",
-      "status": "1"
-    },
     "LCSO|6373|20261226|RECLINER": {
       "venue": "Ladder Cinemas: Ottapalam - 4k Dolby Atmos/2k 7.1",
       "time": "02:35 PM",
       "date": "20261226",
       "cat": "RECLINER",
       "price": "450.00",
-      "status": "2"
+      "status": "0"
     },
     "LCSO|6373|20261226|EXECUTIVE": {
       "venue": "Ladder Cinemas: Ottapalam - 4k Dolby Atmos/2k 7.1",
@@ -54,7 +30,7 @@
       "date": "20261226",
       "cat": "RECLINER",
       "price": "450.00",
-      "status": "1"
+      "status": "0"
     },
     "LCSO|6374|20261226|EXECUTIVE": {
       "venue": "Ladder Cinemas: Ottapalam - 4k Dolby Atmos/2k 7.1",
@@ -70,7 +46,7 @@
       "date": "20261226",
       "cat": "RECLINER",
       "price": "450.00",
-      "status": "1"
+      "status": "0"
     },
     "LCSO|6375|20261226|EXECUTIVE": {
       "venue": "Ladder Cinemas: Ottapalam - 4k Dolby Atmos/2k 7.1",
